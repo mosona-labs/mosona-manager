@@ -32,6 +32,7 @@ import (
 const teamExportVersion = 1
 
 var errInvalidTeamImport = errors.New("invalid team import")
+var errTeamExportResponseSent = errors.New("team export/import error response already sent")
 
 type teamExportAuthRequest struct {
 	TOTPCode              string `json:"totp_code"`
@@ -428,8 +429,10 @@ func requireTeamOwnerAndTOTP(c *echo.Context) (int64, int64, error) {
 	tid, _ := c.Get("tid").(int64)
 	uid, _ := c.Get("uid").(int64)
 	if tid == 0 || uid == 0 {
-		err := c.JSON(400, _type.H{Code: "error", Msg: "Invalid team data"})
-		return 0, 0, err
+		if err := c.JSON(400, _type.H{Code: "error", Msg: "Invalid team data"}); err != nil {
+			return 0, 0, err
+		}
+		return 0, 0, errTeamExportResponseSent
 	}
 
 	isOwner, err := db.IsTeamOwner(tid, uid)
@@ -438,8 +441,10 @@ func requireTeamOwnerAndTOTP(c *echo.Context) (int64, int64, error) {
 		return 0, 0, err
 	}
 	if !isOwner {
-		err = c.JSON(403, _type.H{Code: "forbidden", Msg: "Only the team owner can import or export team data"})
-		return 0, 0, err
+		if err := c.JSON(403, _type.H{Code: "forbidden", Msg: "Only the team owner can import or export team data"}); err != nil {
+			return 0, 0, err
+		}
+		return 0, 0, errTeamExportResponseSent
 	}
 
 	user, err := db.GetUserAuthById(uid)
@@ -448,8 +453,10 @@ func requireTeamOwnerAndTOTP(c *echo.Context) (int64, int64, error) {
 		return 0, 0, err
 	}
 	if user.TOTP == nil || *user.TOTP == "" {
-		err = c.JSON(403, _type.H{Code: "totp_required", Msg: "TOTP must be enabled before importing or exporting team data"})
-		return 0, 0, err
+		if err := c.JSON(403, _type.H{Code: "totp_required", Msg: "TOTP must be enabled before importing or exporting team data"}); err != nil {
+			return 0, 0, err
+		}
+		return 0, 0, errTeamExportResponseSent
 	}
 	c.Set("team_export_totp_secret", *user.TOTP)
 
@@ -459,10 +466,16 @@ func requireTeamOwnerAndTOTP(c *echo.Context) (int64, int64, error) {
 func requireTOTPCode(c *echo.Context, code string) error {
 	secret, _ := c.Get("team_export_totp_secret").(string)
 	if code == "" {
-		return c.JSON(401, _type.H{Code: "verify", Msg: "TOTP code required"})
+		if err := c.JSON(401, _type.H{Code: "verify", Msg: "TOTP code required"}); err != nil {
+			return err
+		}
+		return errTeamExportResponseSent
 	}
 	if secret == "" || !totp.Validate(code, secret) {
-		return c.JSON(400, _type.H{Code: "error", Msg: "Invalid TOTP code"})
+		if err := c.JSON(400, _type.H{Code: "error", Msg: "Invalid TOTP code"}); err != nil {
+			return err
+		}
+		return errTeamExportResponseSent
 	}
 	return nil
 }
