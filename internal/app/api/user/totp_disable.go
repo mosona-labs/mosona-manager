@@ -16,6 +16,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 	"github.com/pquerna/otp/totp"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 const (
@@ -26,7 +27,7 @@ const (
 
 // Reserve before checking credentials so concurrent requests cannot overrun the
 // account's budget. Keep successful attempts counted to prevent concurrent resets.
-const reserveTOTPDisableAttemptScript = `
+var reserveTOTPDisableAttemptScript = goredis.NewScript(`
 local count = tonumber(redis.call('GET', KEYS[1]) or '0')
 if count >= tonumber(ARGV[1]) then
     local ttl = redis.call('PTTL', KEYS[1])
@@ -40,11 +41,11 @@ if redis.call('INCR', KEYS[1]) == 1 then
     redis.call('PEXPIRE', KEYS[1], ARGV[2])
 end
 return 0
-`
+`)
 
 func reserveTOTPDisableAttempt(ctx context.Context, uid int64) (time.Duration, error) {
 	key := fmt.Sprintf("auth:attempt:totp_disable:uid:%d", uid)
-	retryMS, err := redis.Client.Eval(ctx, reserveTOTPDisableAttemptScript, []string{key},
+	retryMS, err := reserveTOTPDisableAttemptScript.Run(ctx, redis.Client, []string{key},
 		totpDisableMaxAttempts, totpDisableWindow.Milliseconds()).Int64()
 	return time.Duration(retryMS) * time.Millisecond, err
 }
