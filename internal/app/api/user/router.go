@@ -1,10 +1,6 @@
 package auser
 
-import (
-	"mosona-manager/internal/app/middleware"
-
-	"github.com/labstack/echo/v5"
-)
+import "github.com/labstack/echo/v5"
 
 func Router(e *echo.Group) {
 	e.GET("/me", me)
@@ -29,5 +25,5 @@ func Router(e *echo.Group) {
 	// TOTP
 	e.POST("/totp/enable", enableTOTP)
 	e.POST("/totp/confirm", confirmTOTP)
-	e.POST("/totp/disable", disableTOTP, middleware.TwoFA)
+	e.POST("/totp/disable", disableTOTP)
 }

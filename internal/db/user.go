@@ -317,3 +317,13 @@ func SetUserTOTP(userID int64, totp *string) error {
 	_, err := Db.Exec("UPDATE users SET totp = $1 WHERE id = $2", totp, userID)
 	return err
 }
+
+func DisableUserTOTP(userID int64, passwordHash, totpSecret string) (bool, error) {
+	result, err := Db.Exec("UPDATE users SET totp = NULL WHERE id = $1 AND password = $2 AND totp = $3",
+		userID, passwordHash, totpSecret)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 1, err
+}

@@ -87,19 +87,3 @@ func confirmTOTP(c *echo.Context) error {
 		Msg:  "TOTP enabled successfully",
 	})
 }
-
-func disableTOTP(c *echo.Context) error {
-	uid, _ := c.Get("uid").(int64)
-
-	if err := db.SetUserTOTP(uid, nil); err != nil {
-		return c.JSON(500, _type.H{
-			Code: "error",
-			Msg:  "Failed to disable TOTP",
-		})
-	}
-
-	return c.JSON(200, _type.H{
-		Code: "ok",
-		Msg:  "TOTP disabled successfully",
-	})
-}
