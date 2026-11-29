@@ -84,7 +84,7 @@ func handleRun() {
 	}
 
 	fmt.Println(Logo)
-	fmt.Println("⇨ Mosona manager agent v" + runtime.Version + " starting...")
+	fmt.Printf("⇨ Mosona manager agent v%s starting...\n", strings.TrimPrefix(runtime.Version, "v"))
 	update.StartBackgroundLoop()
 
 	if err := runhost.Run("mosona-agent", func() {
