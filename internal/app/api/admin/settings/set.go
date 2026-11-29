@@ -2,6 +2,7 @@ package msettings
 
 import (
 	"mosona-manager/internal/_type"
+	"mosona-manager/internal/config"
 	"mosona-manager/internal/db"
 	"mosona-manager/internal/influx"
 	"mosona-manager/internal/oauth"
@@ -28,40 +29,74 @@ func set(c *echo.Context) error {
 		})
 	}
 
-	tx, err := db.Db.Begin()
-	if err != nil {
-		return utils.ErrorHandler(c, err, "Database error")
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmt := `INSERT INTO config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2`
 	applied := make([]setRequest, 0, len(*req))
+	ipGeoChanged := false
 	for _, item := range *req {
 		// Skip protected keys
 		if item.Key == "init" || item.Key == "token" || item.Key == "favicon" {
 			continue
+		}
+		if item.Key == "ipinfo_lite_token" {
+			item.Value = strings.TrimSpace(item.Value)
 		}
 		// The API returns this mask for configured secrets. Treating it as a
 		// value would overwrite the existing credential during an unrelated save.
 		if isSensitiveSetting(item.Key) && item.Value == secretMask {
 			continue
 		}
-		if item.Key == "title" {
+		switch item.Key {
+		case "title":
 			item.Value = strings.TrimSpace(item.Value)
 			if len(item.Value) > 255 {
-				_ = tx.Rollback()
 				return c.JSON(400, _type.H{
 					Code: "invalid",
 					Msg:  "Title is too long",
 				})
 			}
-		}
-		// Execute upsert
-		if _, err = tx.Exec(stmt, item.Key, item.Value); err != nil {
-			_ = tx.Rollback()
-			return utils.ErrorHandler(c, err, "Database error")
+		case "ip_geo_provider":
+			if item.Value != config.IPGeoProviderLocal && item.Value != config.IPGeoProviderIPInfoLite {
+				return c.JSON(400, _type.H{Code: "invalid", Msg: "Invalid IP geolocation provider"})
+			}
+			ipGeoChanged = true
+		case "ipinfo_lite_token":
+			if len(item.Value) > 255 {
+				return c.JSON(400, _type.H{Code: "invalid", Msg: "IPinfo Lite token is too long"})
+			}
+			ipGeoChanged = true
 		}
 		applied = append(applied, item)
+	}
+
+	ctx := c.Request().Context()
+	tx, err := db.Db.BeginTxx(ctx, nil)
+	if err != nil {
+		return utils.ErrorHandler(c, err, "Database error")
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if ipGeoChanged {
+		// Serialize the provider and token changes, including when either key is absent.
+		if _, err = tx.ExecContext(ctx, `LOCK TABLE config IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return utils.ErrorHandler(c, err, "Database error")
+		}
+	}
+	stmt := `INSERT INTO config (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2`
+	for _, item := range applied {
+		if _, err = tx.ExecContext(ctx, stmt, item.Key, item.Value); err != nil {
+			return utils.ErrorHandler(c, err, "Database error")
+		}
+	}
+	if ipGeoChanged {
+		var missingToken bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM config WHERE key = 'ip_geo_provider' AND value = $1)
+			AND NOT EXISTS (SELECT 1 FROM config WHERE key = 'ipinfo_lite_token' AND value <> '')`,
+			config.IPGeoProviderIPInfoLite).Scan(&missingToken)
+		if err != nil {
+			return utils.ErrorHandler(c, err, "Database error")
+		}
+		if missingToken {
+			return c.JSON(400, _type.H{Code: "invalid", Msg: "IPinfo Lite requires an API token"})
+		}
 	}
 
 	if err = tx.Commit(); err != nil {

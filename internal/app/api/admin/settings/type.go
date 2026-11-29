@@ -10,6 +10,10 @@ type Response struct {
 	// Domain
 	Domain string `json:"domain"`
 
+	// IP geolocation
+	IPGeoProvider   string `json:"ip_geo_provider"`
+	IPInfoLiteToken string `json:"ipinfo_lite_token"`
+
 	// Email
 	EmailProvider string `json:"email_provider"`
 	// SMTP

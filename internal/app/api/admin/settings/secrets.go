@@ -3,8 +3,9 @@ package msettings
 const secretMask = "********"
 
 var sensitiveSettingKeys = map[string]struct{}{
-	"captcha_secret": {},
-	"smtp_password":  {},
+	"captcha_secret":    {},
+	"ipinfo_lite_token": {},
+	"smtp_password":     {},
 }
 
 func isSensitiveSetting(key string) bool {

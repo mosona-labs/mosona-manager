@@ -28,7 +28,7 @@ func Information(
 	ip string,
 	arch string,
 ) error {
-	geo, ip := resolveLocation(host, ip)
+	geo, ip := resolveLocation(ctx, host, ip)
 	ctx, cancel := context.WithTimeout(ctx, informationTransactionTimeout)
 	defer cancel()
 	tx, err := db.Db.BeginTxx(ctx, nil)
@@ -58,7 +58,7 @@ func AgentInformation(
 	arch string,
 	version string,
 ) error {
-	geo, ip := resolveLocation(host, ip)
+	geo, ip := resolveLocation(ctx, host, ip)
 	ctx, cancel := context.WithTimeout(ctx, informationTransactionTimeout)
 	defer cancel()
 	tx, err := db.Db.BeginTxx(ctx, nil)
@@ -85,7 +85,7 @@ func AgentInformation(
 	return tx.Commit()
 }
 
-func resolveLocation(host, ip string) (utils.IPGeoResponse, string) {
+func resolveLocation(ctx context.Context, host, ip string) (utils.IPGeoResponse, string) {
 	if ip == "Unknown" && host != "" {
 		var err error
 		ip, err = utils.GetDomainAddress(host)
@@ -93,7 +93,7 @@ func resolveLocation(host, ip string) (utils.IPGeoResponse, string) {
 			log.Println("Failed to get domain address:", err)
 		}
 	}
-	geo, err := utils.GetIPGeoLocation(ip)
+	geo, err := utils.GetIPGeoLocation(ctx, ip)
 	if err != nil {
 		if ip != "" {
 			log.Println("Failed to get IP geo location:", err, ip)

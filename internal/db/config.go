@@ -27,6 +27,8 @@ func SyncConfig() error {
 	}
 
 	next := config.ReadDynamicConf()
+	next.IPGeoProvider = config.IPGeoProviderLocal
+	next.IPInfoLiteToken = ""
 
 	for _, item := range data {
 		switch item.Key {
@@ -40,6 +42,12 @@ func SyncConfig() error {
 			next.Favicon = item.Value
 		case "domain":
 			next.Domain = item.Value
+		case "ip_geo_provider":
+			if item.Value == config.IPGeoProviderIPInfoLite {
+				next.IPGeoProvider = item.Value
+			}
+		case "ipinfo_lite_token":
+			next.IPInfoLiteToken = item.Value
 		case "token":
 			next.Token = item.Value
 		case "captcha_secret":

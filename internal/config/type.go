@@ -2,6 +2,11 @@ package config
 
 import "time"
 
+const (
+	IPGeoProviderLocal      = "local"
+	IPGeoProviderIPInfoLite = "ipinfo_lite"
+)
+
 type configType struct {
 	Host          string
 	Port          int
@@ -39,6 +44,10 @@ type DynamicConfigType struct {
 
 	// Domain
 	Domain string
+
+	// IP geolocation
+	IPGeoProvider   string
+	IPInfoLiteToken string
 
 	// Salt & Token
 	Token string

@@ -47,7 +47,7 @@ func reportEnabledEvents(ctx context.Context, serverId, teamID int64, events []E
 			return
 		}
 		country := "Unknown"
-		if geo, err := getIPGeoLocation(event.IP); err == nil && geo.Country != "" {
+		if geo, err := getIPGeoLocation(ctx, event.IP); err == nil && geo.Country != "" {
 			country = geo.Country
 		}
 		addSecurityLog(teamID, 0, "security",

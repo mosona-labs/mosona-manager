@@ -18,6 +18,8 @@ func get(c *echo.Context) error {
 			Title:                   dc.Title,
 			Favicon:                 dc.Favicon,
 			Domain:                  dc.Domain,
+			IPGeoProvider:           dc.IPGeoProvider,
+			IPInfoLiteToken:         maskSecret(dc.IPInfoLiteToken),
 			EmailProvider:           dc.EmailProvider,
 			SMTPHost:                dc.SMTPHost,
 			SMTPPort:                dc.SMTPPort,

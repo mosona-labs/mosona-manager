@@ -62,6 +62,9 @@ func TestSyncConfigPublishesCompleteSnapshot(t *testing.T) {
 	if !got.TrustProxy {
 		t.Fatal("missing database row should preserve the previous value")
 	}
+	if got.IPGeoProvider != config.IPGeoProviderLocal {
+		t.Fatalf("missing IP geolocation provider = %q, want local", got.IPGeoProvider)
+	}
 }
 
 func TestSyncConfigDoesNotPublishWhenTokenPersistenceFails(t *testing.T) {

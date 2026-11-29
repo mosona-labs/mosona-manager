@@ -109,7 +109,7 @@ func startAuditLogProcessor() {
 		auditLogRetryDelay,
 		auditLogHighEnqueueTimeout,
 		func(ctx context.Context, event auditLogEvent) error {
-			return writeAPI.WritePoint(ctx, auditLogPoint(event))
+			return writeAPI.WritePoint(ctx, auditLogPoint(ctx, event))
 		},
 	)
 
@@ -299,8 +299,8 @@ func shouldReportCount(count uint64) bool {
 	return count == 1 || count&(count-1) == 0
 }
 
-func auditLogPoint(event auditLogEvent) *write.Point {
-	ipGEO, err := utils.GetIPGeoLocation(event.ip)
+func auditLogPoint(ctx context.Context, event auditLogEvent) *write.Point {
+	ipGEO, err := utils.GetIPGeoLocation(ctx, event.ip)
 	if err != nil {
 		ipGEO = utils.IPGeoResponse{
 			Country:     "Unknown",

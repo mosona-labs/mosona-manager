@@ -134,7 +134,7 @@ func TestAuditLogProcessorRejectsEventsAfterShutdown(t *testing.T) {
 }
 
 func TestAuditLogPointUsesFilterableTags(t *testing.T) {
-	point := auditLogPoint(auditLogEvent{
+	point := auditLogPoint(t.Context(), auditLogEvent{
 		teamID:     42,
 		userID:     7,
 		category:   "server",

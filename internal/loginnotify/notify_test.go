@@ -35,7 +35,7 @@ func stubDeps(t *testing.T, ruleEnabled bool, geo utils.IPGeoResponse, geoErr er
 
 	recorder := &notifyRecorder{}
 	queryLoginAlertOn = func(context.Context, int64) bool { return ruleEnabled }
-	getIPGeoLocation = func(ip string) (utils.IPGeoResponse, error) { return geo, geoErr }
+	getIPGeoLocation = func(context.Context, string) (utils.IPGeoResponse, error) { return geo, geoErr }
 	notifyServerEvent = recorder.record
 	addSecurityLog = func(int64, int64, string, string, string, string, string) {}
 

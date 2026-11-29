@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mosona-manager/internal/config"
 	"net"
 	"net/http"
 	"os"
@@ -156,7 +157,7 @@ func IsPrivateIP(ipStr string) bool {
 	return false
 }
 
-func GetIPGeoLocation(ip string) (IPGeoResponse, error) {
+func GetIPGeoLocation(ctx context.Context, ip string) (IPGeoResponse, error) {
 	if IsPrivateIP(ip) {
 		res := IPGeoResponse{
 			Country:     "Private Network",
@@ -170,10 +171,22 @@ func GetIPGeoLocation(ip string) (IPGeoResponse, error) {
 	if parsed == nil {
 		return IPGeoResponse{}, errors.New("invalid ip")
 	}
+	dc := config.ReadDynamicConf()
+	if dc.IPGeoProvider == config.IPGeoProviderIPInfoLite {
+		if !parsed.IsGlobalUnicast() {
+			return unknownIPLocation(ip), nil
+		}
+		location, err := ipInfoLite.lookup(ctx, dc.IPInfoLiteToken, parsed.String())
+		if err != nil {
+			return IPGeoResponse{}, err
+		}
+		location.IP = ip
+		return location, nil
+	}
 
 	geoDbMu.RLock()
+	defer geoDbMu.RUnlock()
 	db := geoDb
-	geoDbMu.RUnlock()
 
 	if db == nil {
 		return IPGeoResponse{}, errors.New("geo database not available")
@@ -189,12 +202,7 @@ func GetIPGeoLocation(ip string) (IPGeoResponse, error) {
 		country = record.RegisteredCountry
 	}
 	if country.IsoCode == "" {
-		res := IPGeoResponse{
-			Country:     "Unknown",
-			CountryCode: "UN",
-			IP:          ip,
-		}
-		return res, nil
+		return unknownIPLocation(ip), nil
 	}
 	countryName := country.Names["en"]
 	if countryName == "" {
@@ -208,4 +216,8 @@ func GetIPGeoLocation(ip string) (IPGeoResponse, error) {
 	}
 
 	return res, nil
+}
+
+func unknownIPLocation(ip string) IPGeoResponse {
+	return IPGeoResponse{Country: "Unknown", CountryCode: "UN", IP: ip}
 }
