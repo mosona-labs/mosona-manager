@@ -82,8 +82,8 @@ func ClientIP(req *http.Request, trusted []netip.Prefix) netip.Addr {
 		return netip.Addr{}
 	}
 	hops := strings.Split(chain, ",")
-	for i := len(hops) - 1; i >= 0; i-- {
-		addr, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+	for _, hop := range slices.Backward(hops) {
+		addr, err := netip.ParseAddr(strings.TrimSpace(hop))
 		if err != nil || addr.Zone() != "" {
 			return netip.Addr{}
 		}
