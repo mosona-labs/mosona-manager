@@ -72,6 +72,7 @@ func Start() {
 	}
 	store.KeyPrefix("mosona:session:")
 	store.Options(*auth.StoreOptions(43200))
+	e.Use(middleware2.Recover)
 	e.Use(session.Middleware(store))
 	e.Use(middleware2.RequireUserBaseHost, middleware2.RestrictPublicPageHost)
 	// GZIP
