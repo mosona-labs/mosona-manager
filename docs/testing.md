@@ -40,6 +40,14 @@ export AGENT_PRIVATE_KEY_TEST_DATABASE_URL='postgres://mm:mm@127.0.0.1:55432/mm_
 go test ./internal/db -run TestActiveAgentPrivateKeyMigrationPostgres -count=1
 ```
 
+The personal API Key test checks the fresh schema, upgrade migration, and key
+lifecycle against PostgreSQL. Set `API_KEY_TEST_DATABASE_URL` to a disposable
+database URL and run:
+
+```sh
+go test ./internal/db ./internal/app/api/server -run 'Test(APIKeyPostgresLifecycle|AutomationServerChangesPostgres)' -count=1
+```
+
 Other optional PostgreSQL migration and tenant tests use these variables:
 
 - `SSH_HOST_KEY_TEST_DATABASE_URL`

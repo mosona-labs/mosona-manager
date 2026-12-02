@@ -78,6 +78,7 @@ services:
             HOST: 0.0.0.0
             PORT: 8080
             SECURE_COOKIES: ${SECURE_COOKIES:-true}
+            API_KEY_TRUSTED_PROXY_CIDRS: "${API_KEY_TRUSTED_PROXY_CIDRS:-}"
 
             POSTGRES_HOST: postgres
             POSTGRES_PORT: 5432

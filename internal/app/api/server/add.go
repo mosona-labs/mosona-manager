@@ -29,6 +29,10 @@ var (
 )
 
 func add(c *echo.Context) error {
+	return addServer(c, false)
+}
+
+func addServer(c *echo.Context, automation bool) error {
 	tid, _ := c.Get("tid").(int64)
 	uid, _ := c.Get("uid").(int64)
 
@@ -38,6 +42,9 @@ func add(c *echo.Context) error {
 	allowMonitor := c.FormValue("allow_monitor") == "true"
 	allowTerminal := c.FormValue("allow_terminal") == "true"
 	publicVisible := c.FormValue("public_visible") != "false"
+	if automation {
+		publicVisible = c.FormValue("public_visible") == "true"
+	}
 
 	if tid == 0 || name == "" || categoryId == 0 {
 		return c.JSON(400, _type.H{
@@ -268,10 +275,13 @@ func add(c *echo.Context) error {
 	}
 
 	if err = addRemoveServerStatus(serverId); err != nil {
-		if reconcileErr := addReconcileServer(serverId); reconcileErr != nil {
-			log.Println("Failed to reconcile new server connection:", reconcileErr)
+		if !automation {
+			if reconcileErr := addReconcileServer(serverId); reconcileErr != nil {
+				log.Println("Failed to reconcile new server connection:", reconcileErr)
+			}
+			return utils.ErrorHandler(c, err, "Failed to clear server status from InfluxDB")
 		}
-		return utils.ErrorHandler(c, err, "Failed to clear server status from InfluxDB")
+		log.Printf("Failed to clear old status for new server %d: %v", serverId, err)
 	}
 	if reconcileErr := addReconcileServer(serverId); reconcileErr != nil {
 		log.Println("Failed to reconcile new server connection:", reconcileErr)
@@ -283,8 +293,9 @@ func add(c *echo.Context) error {
 		c.RealIP(), c.Request().UserAgent(), "medium",
 	)
 
-	return c.JSON(200, _type.H{
-		Msg:  "Server added",
-		Data: response,
-	})
+	result := _type.H{Msg: "Server added", Data: response}
+	if automation {
+		result.Code = "ok"
+	}
+	return c.JSON(200, result)
 }

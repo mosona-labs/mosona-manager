@@ -11,6 +11,7 @@ import (
 	"mosona-manager/internal/_type"
 	"mosona-manager/internal/app/agent"
 	"mosona-manager/internal/app/api/admin"
+	"mosona-manager/internal/app/api/apikeys"
 	acategory "mosona-manager/internal/app/api/category"
 	akeys "mosona-manager/internal/app/api/keys"
 	alogs "mosona-manager/internal/app/api/logs"
@@ -26,6 +27,7 @@ import (
 	"mosona-manager/internal/influx"
 	"mosona-manager/internal/redis"
 	"mosona-manager/internal/runtime"
+	"mosona-manager/internal/security/apikey"
 	"mosona-manager/internal/utils"
 	"net"
 	"net/http"
@@ -96,6 +98,7 @@ func Start() {
 	v1 := api.Group("/v1", middleware2.SameOriginWrite, middleware2.UserAuth)
 	{
 		auser.Router(v1.Group("/user")) // User
+		apikeys.Router(v1.Group("/user/api-keys"))
 		ateam.Router(v1.Group("/team")) // Team (mixed user/team routes)
 		akeys.Router(v1.Group("/key", middleware2.TeamAccess))
 		acategory.Router(v1.Group("/category", middleware2.TeamAccess))
@@ -111,6 +114,14 @@ func Start() {
 			})
 		})
 	}
+	trustedProxies, err := apikey.ParseNetworks(strings.FieldsFunc(os.Getenv("API_KEY_TRUSTED_PROXY_CIDRS"), func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	}))
+	if err != nil {
+		log.Fatalln("Invalid API_KEY_TRUSTED_PROXY_CIDRS:", err)
+	}
+	registerAutomationRoutes(api, middleware2.APIKeyAuth(trustedProxies))
+
 	// Admin
 	admin.Router(api.Group("/admin", middleware2.SameOriginWrite, middleware2.AdminAuth))
 	// Agent
@@ -171,6 +182,13 @@ func Start() {
 		log.Fatal("failed to start or shutdown server", "error", startErr)
 	}
 	e.Logger.Info("Server stopped gracefully")
+}
+
+func registerAutomationRoutes(api *echo.Group, auth echo.MiddlewareFunc) {
+	automation := api.Group("/v1/automation", auth)
+	aserver.AutomationRouter(automation.Group("/server"))
+	acategory.AutomationRouter(automation.Group("/category"))
+	aalert.AutomationRouter(automation.Group("/alert"))
 }
 
 func shutdownInflux() {
