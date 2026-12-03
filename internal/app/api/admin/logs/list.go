@@ -3,6 +3,7 @@ package mlogs
 import (
 	"errors"
 	"mosona-manager/internal/_type"
+	alogs "mosona-manager/internal/app/api/logs"
 	"mosona-manager/internal/db"
 	"mosona-manager/internal/influx"
 	"mosona-manager/internal/utils"
@@ -69,27 +70,8 @@ func list(c *echo.Context) error {
 		return utils.ErrorHandler(c, err, "Database error")
 	}
 
-	var userIDs []int64
-	for _, logRecord := range page.Logs {
-		if logRecord.UserID != 0 {
-			userIDs = append(userIDs, logRecord.UserID)
-		}
-	}
-	userMap, err := db.GetUserByIds(userIDs)
-	if err != nil {
+	if err := alogs.PopulateUsers(page.Logs); err != nil {
 		return utils.ErrorHandler(c, err, "Database error")
-	}
-
-	for i, logRecord := range page.Logs {
-		user, ok := userMap[logRecord.UserID]
-		if !ok {
-			user = _type.User{
-				ID:       logRecord.UserID,
-				Username: "[Deleted]",
-			}
-		}
-		page.Logs[i].Username = user.Username
-		page.Logs[i].Email = user.Email
 	}
 
 	return c.JSON(200, _type.H{
