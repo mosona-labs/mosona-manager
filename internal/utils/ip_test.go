@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -16,23 +17,35 @@ import (
 
 func TestMain(m *testing.M) {
 	db, err := geoip2.Open(filepath.Join("..", "..", "GeoLite2-Country.mmdb"))
-	if err != nil {
+	if err == nil {
+		geoDbMu.Lock()
+		geoDb = db
+		geoDbMu.Unlock()
+	} else if !errors.Is(err, os.ErrNotExist) {
 		panic(err)
 	}
-	geoDbMu.Lock()
-	geoDb = db
-	geoDbMu.Unlock()
 
 	code := m.Run()
 
-	geoDbMu.Lock()
-	geoDb = nil
-	geoDbMu.Unlock()
-	_ = db.Close()
+	if db != nil {
+		geoDbMu.Lock()
+		geoDb = nil
+		geoDbMu.Unlock()
+		_ = db.Close()
+	}
 	os.Exit(code)
 }
 
+func hasLocalGeoDB() bool {
+	geoDbMu.RLock()
+	defer geoDbMu.RUnlock()
+	return geoDb != nil
+}
+
 func TestGetIPGeoLocationCloudflare(t *testing.T) {
+	if !hasLocalGeoDB() {
+		t.Skip("GeoLite2-Country.mmdb is not present")
+	}
 	geo, err := GetIPGeoLocation(t.Context(), "1.1.1.1")
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +56,9 @@ func TestGetIPGeoLocationCloudflare(t *testing.T) {
 }
 
 func TestGetIPGeoLocationGoogle(t *testing.T) {
+	if !hasLocalGeoDB() {
+		t.Skip("GeoLite2-Country.mmdb is not present")
+	}
 	geo, err := GetIPGeoLocation(t.Context(), "8.8.8.8")
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +133,13 @@ func TestGetIPGeoLocationIPInfoLite(t *testing.T) {
 	}
 	settings.IPGeoProvider = config.IPGeoProviderLocal
 	config.ReplaceDynamicConf(settings)
-	if geo, err := GetIPGeoLocation(t.Context(), "8.8.8.8"); err != nil || geo.CountryCode != "US" {
-		t.Fatalf("local lookup after switching back = %+v, %v", geo, err)
+	geo, err := GetIPGeoLocation(t.Context(), "8.8.8.8")
+	if hasLocalGeoDB() {
+		if err != nil || geo.CountryCode != "US" {
+			t.Fatalf("local lookup after switching back = %+v, %v", geo, err)
+		}
+	} else if err == nil || err.Error() != "geo database not available" {
+		t.Fatalf("local lookup without db = %+v, %v", geo, err)
 	}
 }
 

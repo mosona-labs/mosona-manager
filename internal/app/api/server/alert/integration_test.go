@@ -64,17 +64,30 @@ func setupRealAlertDB(t *testing.T) *sqlx.DB {
 
 func TestAlertHandlersPostgresIntegration(t *testing.T) {
 	database := setupRealAlertDB(t)
+	if _, err := database.Exec(`
+		INSERT INTO users (username, email, password, salt) VALUES ('owner', 'owner@example.invalid', 'hash', 'salt');
+		INSERT INTO teams (name, color, image, owner_id) VALUES ('team-1', '#000000', '', 1), ('team-2', '#111111', '', 1);
+	`); err != nil {
+		t.Fatalf("seed users/teams: %v", err)
+	}
+	var cat1ID, cat2ID int64
+	if err := database.QueryRow(`INSERT INTO categories (team, name, sort) VALUES (1, 'Default', 0) RETURNING id`).Scan(&cat1ID); err != nil {
+		t.Fatalf("seed team1 category: %v", err)
+	}
+	if err := database.QueryRow(`INSERT INTO categories (team, name, sort) VALUES (2, 'Default', 0) RETURNING id`).Scan(&cat2ID); err != nil {
+		t.Fatalf("seed team2 category: %v", err)
+	}
 	var team1ServerID, team2ServerID int64
 	if err := database.QueryRow(`
 		INSERT INTO servers (team_id, name, allow_monitor, allow_terminal, category, type)
-		VALUES (1, 't1-node', true, false, 1, 2) RETURNING id
-	`).Scan(&team1ServerID); err != nil {
+		VALUES (1, 't1-node', true, false, $1, 2) RETURNING id
+	`, cat1ID).Scan(&team1ServerID); err != nil {
 		t.Fatalf("insert team1 server: %v", err)
 	}
 	if err := database.QueryRow(`
 		INSERT INTO servers (team_id, name, allow_monitor, allow_terminal, category, type)
-		VALUES (2, 't2-node', true, false, 1, 2) RETURNING id
-	`).Scan(&team2ServerID); err != nil {
+		VALUES (2, 't2-node', true, false, $1, 2) RETURNING id
+	`, cat2ID).Scan(&team2ServerID); err != nil {
 		t.Fatalf("insert team2 server: %v", err)
 	}
 
@@ -82,6 +95,7 @@ func TestAlertHandlersPostgresIntegration(t *testing.T) {
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			c.Set("tid", int64(1))
+			c.Set("role", 0)
 			return next(c)
 		}
 	})
@@ -128,7 +142,7 @@ func TestAlertHandlersPostgresIntegration(t *testing.T) {
 	}
 
 	// Delete team alert and matching server rules.
-	req = httptest.NewRequest(http.MethodDelete, "/alert/-1/cpu_usage", nil)
+	req = httptest.NewRequest(http.MethodDelete, "/alert/cpu_usage/-1", nil)
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"data":1`) {
@@ -144,7 +158,7 @@ func TestAlertHandlersPostgresIntegration(t *testing.T) {
 		t.Fatalf("server set = %d %s", rec.Code, rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/alert/%d/cpu_usage", team1ServerID), nil)
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/alert/cpu_usage/%d", team1ServerID), nil)
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

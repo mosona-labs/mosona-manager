@@ -66,6 +66,8 @@ func setupRealCategoryDB(t *testing.T) *sqlx.DB {
 func TestCategoryCRUDAndServerReassignmentIntegration(t *testing.T) {
 	database := setupRealCategoryDB(t)
 	if _, err := database.Exec(`
+		INSERT INTO users (username, email, password, salt) VALUES ('owner', 'owner@example.invalid', 'hash', 'salt');
+		INSERT INTO teams (name, color, image, owner_id) VALUES ('main', '#000000', '', 1);
 		INSERT INTO categories (team, name, sort) VALUES (1, 'Default', 0);
 	`); err != nil {
 		t.Fatalf("seed default category: %v", err)
@@ -76,6 +78,7 @@ func TestCategoryCRUDAndServerReassignmentIntegration(t *testing.T) {
 		return func(c *echo.Context) error {
 			c.Set("tid", int64(1))
 			c.Set("uid", int64(1))
+			c.Set("role", 0)
 			return next(c)
 		}
 	})

@@ -72,11 +72,18 @@ func setupRealKeysDB(t *testing.T) *sqlx.DB {
 
 func TestKeysHandlerPostgresIntegration(t *testing.T) {
 	database := setupRealKeysDB(t)
+	if _, err := database.Exec(`
+		INSERT INTO users (username, email, password, salt) VALUES ('owner', 'owner@example.invalid', 'hash', 'salt');
+		INSERT INTO teams (name, color, image, owner_id) VALUES ('main', '#000000', '', 1);
+	`); err != nil {
+		t.Fatalf("seed postgres: %v", err)
+	}
 
 	e := echo.New()
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			c.Set("tid", int64(1))
+			c.Set("role", 0)
 			return next(c)
 		}
 	})

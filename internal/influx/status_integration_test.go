@@ -56,12 +56,17 @@ func TestServerStatusCPUStealIntegration(t *testing.T) {
 	const physicalServerID int64 = 9002
 
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := client.DeleteAPI().DeleteWithName(
-		ctx, integrationInfluxOrg, "server_status_raw",
-		now.Add(-2*time.Hour), now.Add(time.Hour),
-		`_measurement="server_status" AND (server_id="9001" OR server_id="9002")`,
-	); err != nil {
-		t.Fatalf("clean server_status_raw: %v", err)
+	for _, predicate := range []string{
+		`_measurement="server_status" AND server_id="9001"`,
+		`_measurement="server_status" AND server_id="9002"`,
+	} {
+		if err := client.DeleteAPI().DeleteWithName(
+			ctx, integrationInfluxOrg, "server_status_raw",
+			now.Add(-2*time.Hour), now.Add(time.Hour),
+			predicate,
+		); err != nil {
+			t.Fatalf("clean server_status_raw (%s): %v", predicate, err)
+		}
 	}
 
 	startServerStatusProcessor()

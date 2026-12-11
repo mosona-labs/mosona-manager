@@ -338,6 +338,12 @@ func TestDetectVirtualMachine(t *testing.T) {
 			"DEVICE_TREE_DIRS=" + filepath.Join(dir, "dt"),
 		}
 	}
+	noSystemdBinDir := func(t *testing.T) string {
+		t.Helper()
+		binDir := t.TempDir()
+		writeTestCommand(t, binDir, "systemd-detect-virt", "exit 127")
+		return binDir
+	}
 
 	t.Run("systemd-detect-virt returns kvm", func(t *testing.T) {
 		dir := t.TempDir()
@@ -380,7 +386,7 @@ func TestDetectVirtualMachine(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(vmDir, "dt", "compatible"), []byte("linux,dummy-virt\x00"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !runDetectVM(t, t.TempDir(), baseEnv(vmDir)...) {
+		if !runDetectVM(t, noSystemdBinDir(t), baseEnv(vmDir)...) {
 			t.Fatal("expected linux,dummy-virt device tree to return true")
 		}
 
@@ -391,7 +397,7 @@ func TestDetectVirtualMachine(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(piDir, "dt", "compatible"), []byte("raspberrypi,5-model-b\x00"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if runDetectVM(t, t.TempDir(), baseEnv(piDir)...) {
+		if runDetectVM(t, noSystemdBinDir(t), baseEnv(piDir)...) {
 			t.Fatal("expected Raspberry Pi device tree to return false")
 		}
 	})
@@ -401,7 +407,7 @@ func TestDetectVirtualMachine(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "cpuinfo"), []byte("flags : fpu sse hypervisor avx2\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !runDetectVM(t, t.TempDir(), baseEnv(dir)...) {
+		if !runDetectVM(t, noSystemdBinDir(t), baseEnv(dir)...) {
 			t.Fatal("expected detect_virtual_machine to return true with hypervisor flag")
 		}
 	})
@@ -414,7 +420,7 @@ func TestDetectVirtualMachine(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(vmDir, "dmi", "sys_vendor"), []byte("QEMU\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !runDetectVM(t, t.TempDir(), baseEnv(vmDir)...) {
+		if !runDetectVM(t, noSystemdBinDir(t), baseEnv(vmDir)...) {
 			t.Fatal("expected QEMU DMI to return true")
 		}
 
@@ -428,7 +434,7 @@ func TestDetectVirtualMachine(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(metalDir, "dmi", "product_name"), []byte("c5.metal\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if runDetectVM(t, t.TempDir(), baseEnv(metalDir)...) {
+		if runDetectVM(t, noSystemdBinDir(t), baseEnv(metalDir)...) {
 			t.Fatal("expected AWS .metal DMI to return false")
 		}
 	})
@@ -444,7 +450,7 @@ func TestDetectVirtualMachine(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "proc_xen", "capabilities"), []byte("control_d\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if runDetectVM(t, t.TempDir(), baseEnv(dir)...) {
+		if runDetectVM(t, noSystemdBinDir(t), baseEnv(dir)...) {
 			t.Fatal("expected Xen Dom0 to return false")
 		}
 	})
