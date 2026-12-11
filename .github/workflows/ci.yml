@@ -1,0 +1,184 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-build:
+    name: Unit tests, race detector & builds
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    env:
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: test
+      POSTGRES_PASS: test
+      POSTGRES_DB: test
+      INFLUXDB_ORG: test
+      INFLUXDB_TOKEN: test
+      REDIS_PORT: "6379"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Run go vet
+        run: |
+          go vet ./...
+          go vet -tags integration ./...
+
+      - name: Verify cross-platform builds
+        run: |
+          go build ./...
+          GOOS=linux GOARCH=arm64 go build ./...
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agent
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/agent
+
+      - name: Run unit and package tests
+        run: go test -count=1 ./...
+
+      - name: Run race detector on concurrency and API packages
+        run: |
+          go test -race -count=1 \
+            ./agent/active/... \
+            ./agent/initsys/... \
+            ./agent/logins/... \
+            ./agent/passive/... \
+            ./agent/shellsession/... \
+            ./agent/telemetry/... \
+            ./internal/access/... \
+            ./internal/app/agent/... \
+            ./internal/app/api/admin/... \
+            ./internal/app/api/apikeys/... \
+            ./internal/app/api/category/... \
+            ./internal/app/api/keys/... \
+            ./internal/app/api/server/alert/... \
+            ./internal/app/api/server/monitor/... \
+            ./internal/connect/... \
+            ./internal/email/... \
+            ./internal/influx/... \
+            ./pkg/netutil/... \
+            ./pkg/securews/... \
+            ./pkg/ws/... \
+            ./pkg/wsutil/...
+
+  integration:
+    name: Real PostgreSQL, Redis & InfluxDB tests
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: mm
+          POSTGRES_PASSWORD: mm
+          POSTGRES_DB: mm_db
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd="pg_isready -U mm -d mm_db"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping | grep -q PONG"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+      influxdb:
+        image: influxdb:2.8-alpine
+        env:
+          DOCKER_INFLUXDB_INIT_MODE: setup
+          DOCKER_INFLUXDB_INIT_USERNAME: mm
+          DOCKER_INFLUXDB_INIT_PASSWORD: mmpass1234
+          DOCKER_INFLUXDB_INIT_ORG: mm_org
+          DOCKER_INFLUXDB_INIT_BUCKET: mm_bucket
+          DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: mm_token
+        ports:
+          - 58086:8086
+        options: >-
+          --health-cmd="curl -fsS http://127.0.0.1:8086/health"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+
+      influxdb-alerts:
+        image: influxdb:2.8-alpine
+        env:
+          DOCKER_INFLUXDB_INIT_MODE: setup
+          DOCKER_INFLUXDB_INIT_USERNAME: mm
+          DOCKER_INFLUXDB_INIT_PASSWORD: mmpass1234
+          DOCKER_INFLUXDB_INIT_ORG: mm_org
+          DOCKER_INFLUXDB_INIT_BUCKET: mm_bucket
+          DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: mm_alerts_token
+        ports:
+          - 58087:8086
+        options: >-
+          --health-cmd="curl -fsS http://127.0.0.1:8086/health"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+
+    env:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: "55432"
+      POSTGRES_USER: mm
+      POSTGRES_PASS: mm
+      POSTGRES_DB: mm_db
+      INFLUXDB_ORG: mm_org
+      INFLUXDB_TOKEN: mm_token
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: "6379"
+      ACTIVE_AGENT_PROTOCOL_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      AGENT_PRIVATE_KEY_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      API_KEY_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      SSH_HOST_KEY_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      SERVER_CATEGORY_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      ALERT_CONFIG_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      ALERT_TENANT_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      TEAM_OWNER_DELETE_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+      TEAM_OWNER_ROLE_TEST_DATABASE_URL: postgres://mm:mm@127.0.0.1:55432/mm_db?sslmode=disable
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Run PostgreSQL migration and tenant tests
+        run: |
+          go test -v -p 1 -count=1 ./internal/db ./internal/app/api/server
+
+      - name: Run real PostgreSQL, Redis, and InfluxDB integration tests
+        run: |
+          go test -v -p 1 -tags integration -count=1 \
+            -run 'Integration|TestInitAgainstRealPostgres' \
+            ./internal/db \
+            ./internal/redis \
+            ./internal/access \
+            ./internal/app/api/apikeys \
+            ./internal/app/api/category \
+            ./internal/app/api/keys \
+            ./internal/app/api/server/alert \
+            ./internal/influx \
+            ./internal/task/alerts

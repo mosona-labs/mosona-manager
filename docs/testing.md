@@ -58,3 +58,10 @@ Other optional PostgreSQL migration and tenant tests use these variables:
 - `TEAM_OWNER_ROLE_TEST_DATABASE_URL`
 
 Tests requiring one of these variables skip when it is unset.
+
+## CI workflow
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs on Blacksmith (`blacksmith-4vcpu-ubuntu-2404`) for pushes and pull requests to `main`:
+
+- **`unit-and-build`**: runs `go vet ./...`, `go vet -tags integration ./...`, cross-platform build checks (`linux/amd64`, `linux/arm64`, `windows/amd64` agent, `darwin/arm64` agent), `go test -count=1 ./...`, and `go test -race` on concurrency, connection, and API packages.
+- **`integration`**: starts ephemeral `postgres:18-alpine`, `redis:7-alpine`, and `influxdb:2.8-alpine` service containers and executes the PostgreSQL migration/lifecycle suites plus the `-tags integration` suites across `./internal/db`, `./internal/redis`, `./internal/access`, `./internal/app/api/apikeys`, `./internal/app/api/category`, `./internal/app/api/keys`, `./internal/app/api/server/alert`, `./internal/influx`, and `./internal/task/alerts`.
