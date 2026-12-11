@@ -11,7 +11,7 @@ permissions:
 jobs:
   build-and-push-image:
     name: Build and push prebuilt image
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Checkout mosona-manager
         uses: actions/checkout@v7
@@ -69,7 +69,7 @@ jobs:
 
   build-and-upload-agents:
     name: Build agents and upload release assets
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - name: Checkout mosona-manager
         uses: actions/checkout@v7
