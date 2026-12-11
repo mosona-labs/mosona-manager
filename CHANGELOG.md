@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.1.21 (2026-12-12)
+
+This release adds CPU steal time reporting for virtual machines across
+both Agent and SSH monitoring modes, along with a CPU Steal chart,
+long-range date ticks, and customizable chart ordering in the Web UI.
+
+### Added
+
+- CPU steal time (`cpu_steal`) telemetry on virtual machines:
+  - **Linux virtualization detection:** both the Agent and the SSH probe
+    (`linux_status.sh`) detect virtualized environments via
+    `systemd-detect-virt --vm`, `/proc/cpuinfo` hypervisor flags and CPU
+    signatures, `/sys/hypervisor/type` and `/proc/xen` (excluding Xen
+    Dom0), DMI strings (excluding `.metal` bare-metal instances), and
+    device tree nodes. Physical hosts and non-Linux Agents omit
+    `cpu_steal`.
+  - **Unified CPU sampling & storage:** Agent status collection computes
+    CPU usage and steal percentage in a single `cpu.Times` pass over 1s,
+    `linux_status.sh` calculates both from `/proc/stat` deltas, and the Hub
+    propagates optional `cpu_steal` values through Active/Passive Agent and
+    SSH pipelines into InfluxDB (`server_status`, 15s-average,
+    downsampling, and history queries) and the monitor chart API.
+
+### Changed
+
+- Update Go dependencies in `go.mod`, including `shoutrrr` v0.26.0,
+  `gorilla/websocket` v1.5.4-0.20250319132907-e064f32e3674,
+  `golang.org/x/crypto` v0.61.0, `golang.org/x/image` v0.49.0,
+  `golang.org/x/net` v0.65.0, `golang.org/x/sys` v0.51.0,
+  `golang.org/x/term` v0.49.0, `golang.org/x/text` v0.45.0,
+  `golang.org/x/mod` v0.44.0, and `golang.org/x/tools` v0.54.0.
+
+### Web UI
+
+- Add a **CPU Steal** chart to the server monitor page (shown when
+  `cpu_steal` samples are present in the selected series), preserving
+  missing samples as `null` across raw, average, and max aggregations so
+  gaps are not flattened to zero.
+- Add **Chart Order & Visibility** settings inside the monitor **Chart
+  Settings** dialog with drag-and-drop reordering and per-chart visibility
+  toggles persisted in user preferences across all locales.
+- Support the `180d` timeframe in monitor chart range calculations and
+  format X-axis ticks as short dates (`month`/`day`) instead of clock
+  times when viewing ranges longer than 24 hours.
+
 ## v0.1.20 (2026-12-05)
 
 This release adds scoped personal API keys with Bearer-authenticated
