@@ -9,6 +9,13 @@ SECTOR_SIZE="${SECTOR_SIZE:-512}"
 DISK_SPACE_TIMEOUT="${DISK_SPACE_TIMEOUT:-10}"
 PROC_NET_TCP_FILES="${PROC_NET_TCP_FILES:-/proc/net/tcp /proc/net/tcp6}"
 PROC_NET_UDP_FILES="${PROC_NET_UDP_FILES:-/proc/net/udp /proc/net/udp6}"
+PROC_STAT_FILE="${PROC_STAT_FILE:-/proc/stat}"
+PROC_CPUINFO_FILE="${PROC_CPUINFO_FILE:-/proc/cpuinfo}"
+SYS_HYPERVISOR_TYPE_FILE="${SYS_HYPERVISOR_TYPE_FILE:-/sys/hypervisor/type}"
+PROC_XEN_DIR="${PROC_XEN_DIR:-/proc/xen}"
+PROC_XEN_CAPABILITIES_FILE="${PROC_XEN_CAPABILITIES_FILE:-/proc/xen/capabilities}"
+SYS_DMI_ID_DIR="${SYS_DMI_ID_DIR:-/sys/class/dmi/id}"
+DEVICE_TREE_DIRS="${DEVICE_TREE_DIRS:-/proc/device-tree /sys/firmware/devicetree/base}"
 
 case "$DISK_SPACE_TIMEOUT" in
   ''|*[!0-9]*) DISK_SPACE_TIMEOUT=10 ;;
@@ -37,24 +44,193 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Virtualization detection (physical machines omit cpu_steal)
+cpuinfo_has_hypervisor_flag() {
+  [ -r "$PROC_CPUINFO_FILE" ] || return 1
+  awk -F: '
+    {
+      k = tolower($1)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+      if (k != "flags" && k != "features") next
+      val = tolower(substr($0, index($0, ":") + 1))
+      n = split(val, parts, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        if (parts[i] == "hypervisor") { found = 1; exit 0 }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$PROC_CPUINFO_FILE" 2>/dev/null
+}
+
+cpuinfo_indicates_vm() {
+  [ -r "$PROC_CPUINFO_FILE" ] || return 1
+  awk -F: '
+    {
+      k = tolower($1)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+      val = tolower(substr($0, index($0, ":") + 1))
+      if (k == "flags" || k == "features") {
+        n = split(val, parts, /[[:space:]]+/)
+        for (i = 1; i <= n; i++) {
+          if (parts[i] == "hypervisor") { found = 1; exit 0 }
+        }
+      } else if (k == "model name" || k == "vendor_id") {
+        if (index(val, "qemu virtual cpu") ||
+            index(val, "common kvm processor") ||
+            index(val, "common 32-bit kvm processor") ||
+            index(val, "kvmkvmkvm") ||
+            index(val, "vmwarevmware") ||
+            index(val, "xenvmmxenvmm") ||
+            index(val, "microsoft hv") ||
+            index(val, "bhyve bhyve")) {
+          found = 1
+          exit 0
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$PROC_CPUINFO_FILE" 2>/dev/null
+}
+
+is_xen_dom0() {
+  [ -r "$PROC_XEN_CAPABILITIES_FILE" ] || return 1
+  grep -qi 'control_d' "$PROC_XEN_CAPABILITIES_FILE" 2>/dev/null
+}
+
+xen_or_hypervisor_guest() {
+  local htype=""
+  if [ -r "$SYS_HYPERVISOR_TYPE_FILE" ]; then
+    htype=$(tr -d '[:space:]' < "$SYS_HYPERVISOR_TYPE_FILE" 2>/dev/null || true)
+    if [ -n "$htype" ]; then
+      if is_xen_dom0; then
+        return 1
+      fi
+      return 0
+    fi
+  fi
+  if [ -d "$PROC_XEN_DIR" ]; then
+    if is_xen_dom0; then
+      return 1
+    fi
+    return 0
+  fi
+  return 1
+}
+
+dmi_indicates_vm() {
+  [ -d "$SYS_DMI_ID_DIR" ] || return 1
+  if [ -r "$SYS_DMI_ID_DIR/product_name" ]; then
+    if grep -qi '\.metal' "$SYS_DMI_ID_DIR/product_name" 2>/dev/null; then
+      return 1
+    fi
+  fi
+  local name file val
+  for name in sys_vendor product_name board_vendor bios_vendor chassis_vendor product_version; do
+    file="$SYS_DMI_ID_DIR/$name"
+    [ -r "$file" ] || continue
+    val=$(tr '[:upper:]' '[:lower:]' < "$file" 2>/dev/null || true)
+    case "$val" in
+      *qemu*|*kvm*|*bochs*|*vmware*|*virtualbox*|*innotek*|*xen*|*parallels*|*bhyve*|*"virtual machine"*|*hyper-v*|*openstack*|*kubevirt*|*"amazon ec2"*|*"google compute engine"*|*"alibaba cloud ecs"*|*"tencent cloud cvm"*|*digitalocean*|*"standard pc (i440fx"*|*"standard pc (q35"*|*"cloud hypervisor"*|*firecracker*|*"apple virtualization"*|*vserver*)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+device_tree_indicates_vm() {
+  local dir val
+  for dir in $DEVICE_TREE_DIRS; do
+    if [ -r "$dir/hypervisor/compatible" ]; then
+      val=$(tr '\000' ' ' < "$dir/hypervisor/compatible" 2>/dev/null | tr -d '[:space:]' || true)
+      if [ -n "$val" ]; then
+        return 0
+      fi
+    fi
+    if [ -r "$dir/compatible" ]; then
+      val=$(tr '\000' ' ' < "$dir/compatible" 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)
+      case "$val" in
+        *"linux,dummy-virt"*|*qemu*|*vmware*|*xen*|*"apple,virtual-machine"*)
+          return 0
+          ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+detect_virtual_machine() {
+  if command -v systemd-detect-virt >/dev/null 2>&1; then
+    local virt_out=""
+    local virt_rc=0
+    virt_out=$(systemd-detect-virt --vm 2>/dev/null) || virt_rc=$?
+    virt_out=$(printf '%s' "$virt_out" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+    if [ "$virt_rc" -eq 0 ] && [ -n "$virt_out" ] && [ "$virt_out" != "none" ]; then
+      return 0
+    fi
+    if [ "$virt_out" = "none" ]; then
+      if cpuinfo_has_hypervisor_flag || device_tree_indicates_vm; then
+        return 0
+      fi
+      return 1
+    fi
+  fi
+
+  if cpuinfo_indicates_vm; then
+    return 0
+  fi
+  if xen_or_hypervisor_guest; then
+    return 0
+  fi
+  if dmi_indicates_vm; then
+    return 0
+  fi
+  if device_tree_indicates_vm; then
+    return 0
+  fi
+  return 1
+}
+
 # CPU task
 cpu_task() {
   local out="$1"
-  local u1 n1 s1 id1 iw1 ir1 si1 st1
-  local u2 n2 s2 id2 iw2 ir2 si2 st2
-  read -r _ u1 n1 s1 id1 iw1 ir1 si1 st1 _ < /proc/stat
+  local u1=0 n1=0 s1=0 id1=0 iw1=0 ir1=0 si1=0 st1=0
+  local u2=0 n2=0 s2=0 id2=0 iw2=0 ir2=0 si2=0 st2=0
+  read -r _ u1 n1 s1 id1 iw1 ir1 si1 st1 _ < "$PROC_STAT_FILE"
+  u1=${u1:-0}; n1=${n1:-0}; s1=${s1:-0}; id1=${id1:-0}
+  iw1=${iw1:-0}; ir1=${ir1:-0}; si1=${si1:-0}; st1=${st1:-0}
   total1=$((u1 + n1 + s1 + id1 + iw1 + ir1 + si1 + st1))
   idle1=$((id1 + iw1))
   sleep "$CPU_INTERVAL"
-  read -r _ u2 n2 s2 id2 iw2 ir2 si2 st2 _ < /proc/stat
+  read -r _ u2 n2 s2 id2 iw2 ir2 si2 st2 _ < "$PROC_STAT_FILE"
+  u2=${u2:-0}; n2=${n2:-0}; s2=${s2:-0}; id2=${id2:-0}
+  iw2=${iw2:-0}; ir2=${ir2:-0}; si2=${si2:-0}; st2=${st2:-0}
   total2=$((u2 + n2 + s2 + id2 + iw2 + ir2 + si2 + st2))
   idle2=$((id2 + iw2))
   td=$((total2 - total1))
   idd=$((idle2 - idle1))
+  std=$((st2 - st1))
+  if (( std < 0 )); then
+    std=0
+  fi
   if (( td <= 0 )); then
-    printf "cpu=0.00\n" > "$out"
+    printf "cpu=0.00\n"
+    if [ "${REPORT_CPU_STEAL:-0}" = "1" ]; then
+      printf "cpu_steal=0.00\n"
+    fi
   else
-    awk -v id="$idd" -v td="$td" 'BEGIN{printf "cpu=%.2f\n", (1 - id/td)*100}'
+    awk -v id="$idd" -v td="$td" -v st="$std" -v report_steal="${REPORT_CPU_STEAL:-0}" 'BEGIN{
+      cpu = (1 - id/td)*100
+      if (cpu < 0) cpu = 0
+      if (cpu > 100) cpu = 100
+      printf "cpu=%.2f\n", cpu
+      if (report_steal == 1) {
+        steal = (st/td)*100
+        if (steal < 0) steal = 0
+        if (steal > 100) steal = 100
+        printf "cpu_steal=%.2f\n", steal
+      }
+    }'
   fi > "$out"
 }
 
@@ -293,6 +469,13 @@ diskio_f="$tmpdir/dio"
 tcp_udp_f="$tmpdir/tcpudp"
 
 printf 'disks=[]\n' > "$disk_space_f"
+if [ -z "${REPORT_CPU_STEAL+x}" ]; then
+  if detect_virtual_machine; then
+    REPORT_CPU_STEAL=1
+  else
+    REPORT_CPU_STEAL=0
+  fi
+fi
 
 while true; do
   : > "$cpu_f" "$mem_f" "$net_f" "$diskio_f" "$tcp_udp_f"

@@ -84,6 +84,7 @@ func chart(c *echo.Context) error {
 	for _, item := range monitorData {
 		chartData = append(chartData, _type.ServerChartStatusType{
 			CPU:           item.CPU,
+			CPUSteal:      item.CPUSteal,
 			MemTotalMB:    item.MemTotalMB,
 			MemUsedMB:     item.MemUsedMB,
 			SwapTotalMB:   item.SwapTotalMB,

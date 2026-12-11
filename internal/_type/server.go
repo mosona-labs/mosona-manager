@@ -20,6 +20,7 @@ type DiskInfo struct {
 
 type ServerStatusType struct {
 	CPU           float64    `json:"cpu"`
+	CPUSteal      *float64   `json:"cpu_steal,omitempty"`
 	MemTotalMB    float64    `json:"mem_total_mb"`
 	MemUsedMB     float64    `json:"mem_used_mb"`
 	SwapTotalMB   float64    `json:"swap_total_mb"`
@@ -40,6 +41,7 @@ type ServerStatusType struct {
 
 type ServerChartStatusType struct {
 	CPU           float64    `json:"cpu"`
+	CPUSteal      *float64   `json:"cpu_steal,omitempty"`
 	MemTotalMB    float64    `json:"mem_total_mb"`
 	MemUsedMB     float64    `json:"mem_used_mb"`
 	SwapTotalMB   float64    `json:"swap_total_mb"`

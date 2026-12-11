@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"math"
 	"mosona-manager/agent/types"
 	"runtime"
 	"strings"
@@ -16,6 +17,10 @@ import (
 type Monitor struct {
 	mu sync.Mutex
 
+	reportCPUSteal bool
+	cpuSampleWait  time.Duration
+	cpuTimes       func(percpu bool) ([]cpu.TimesStat, error)
+
 	memTotalMB  float64
 	swapTotalMB float64
 
@@ -26,8 +31,11 @@ type Monitor struct {
 
 func NewMonitor() *Monitor {
 	m := &Monitor{
-		lastDiskIO:    make(map[string]disk.IOCountersStat),
-		lastCheckTime: time.Now(),
+		reportCPUSteal: shouldReportCPUSteal(),
+		cpuSampleWait:  1000 * time.Millisecond,
+		cpuTimes:       cpu.Times,
+		lastDiskIO:     make(map[string]disk.IOCountersStat),
+		lastCheckTime:  time.Now(),
 	}
 
 	if vmStat, err := mem.VirtualMemory(); err == nil {
@@ -184,9 +192,7 @@ func (m *Monitor) Snapshot() (*types.Status, error) {
 		elapsed = 1
 	}
 
-	if cpuPercent, err := cpu.Percent(1000*time.Millisecond, false); err == nil && len(cpuPercent) > 0 {
-		s.CPU = cpuPercent[0]
-	}
+	s.CPU, s.CPUSteal = m.sampleCPU()
 	s.MemTotalMB = m.memTotalMB
 	if vmStat, err := mem.VirtualMemory(); err == nil {
 		s.MemUsedMB = float64(vmStat.Used) / 1024 / 1024
@@ -266,6 +272,68 @@ func (m *Monitor) Snapshot() (*types.Status, error) {
 
 	m.lastCheckTime = now
 	return s, nil
+}
+
+func (m *Monitor) sampleCPU() (float64, *float64) {
+	timesFn := m.cpuTimes
+	if timesFn == nil {
+		timesFn = cpu.Times
+	}
+	wait := m.cpuSampleWait
+	if wait < 0 {
+		wait = 0
+	}
+
+	t1, err := timesFn(false)
+	if err != nil || len(t1) == 0 {
+		return 0, nil
+	}
+	if wait > 0 {
+		time.Sleep(wait)
+	}
+	t2, err := timesFn(false)
+	if err != nil || len(t2) == 0 {
+		return 0, nil
+	}
+
+	cpuPercent, stealPercent := calculateCPUUsage(t1[0], t2[0], runtime.GOOS)
+	if !m.reportCPUSteal {
+		return cpuPercent, nil
+	}
+	return cpuPercent, &stealPercent
+}
+
+func cpuAllAndBusy(t cpu.TimesStat, goos string) (float64, float64) {
+	tot := t.User + t.System + t.Idle + t.Nice + t.Iowait + t.Irq +
+		t.Softirq + t.Steal + t.Guest + t.GuestNice
+	if goos == "linux" {
+		tot -= t.Guest
+		tot -= t.GuestNice
+	}
+	busy := tot - t.Idle - t.Iowait
+	return tot, busy
+}
+
+func calculateCPUUsage(t1, t2 cpu.TimesStat, goos string) (float64, float64) {
+	t1All, t1Busy := cpuAllAndBusy(t1, goos)
+	t2All, t2Busy := cpuAllAndBusy(t2, goos)
+
+	totalDelta := t2All - t1All
+	var cpuPercent float64
+	if t2Busy <= t1Busy {
+		cpuPercent = 0
+	} else if totalDelta <= 0 {
+		cpuPercent = 100
+	} else {
+		cpuPercent = math.Min(100, math.Max(0, (t2Busy-t1Busy)/totalDelta*100))
+	}
+
+	var stealPercent float64
+	if totalDelta > 0 && t2.Steal > t1.Steal {
+		stealPercent = math.Min(100, math.Max(0, (t2.Steal-t1.Steal)/totalDelta*100))
+	}
+
+	return cpuPercent, stealPercent
 }
 
 func deltaUint64(current, previous uint64) uint64 {

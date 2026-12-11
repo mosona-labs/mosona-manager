@@ -42,6 +42,7 @@ func downsampleFieldFilter(fields []string) string {
 func buildDownsampleQuery(sourceBucket, targetBucket string, start, stop time.Time, every string) string {
 	meanFields := downsampleFieldFilter([]string{
 		"cpu",
+		"cpu_steal",
 		"mem_total_mb",
 		"mem_used_mb",
 		"swap_total_mb",

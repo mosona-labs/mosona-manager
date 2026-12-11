@@ -313,6 +313,7 @@ func readActiveAgentStatuses(ctx context.Context, client stateMessageReader, sc 
 
 		if err = influx.AddServerStatusContext(ctx, serverID, _type.ServerStatusType{
 			CPU:           state.CPU,
+			CPUSteal:      state.CPUSteal,
 			MemTotalMB:    state.MemTotalMB,
 			MemUsedMB:     state.MemUsedMB,
 			SwapTotalMB:   state.SwapTotalMB,

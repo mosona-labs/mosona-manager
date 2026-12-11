@@ -139,3 +139,81 @@ func TestAddServerStatusContextEnqueuesMappedPoint(t *testing.T) {
 		t.Fatalf("point fields = %#v, want %#v", fields, wantFields)
 	}
 }
+
+func TestServerStatusPointIncludesCPUStealOnlyWhenPresent(t *testing.T) {
+	occurredAt := time.Unix(123, 456)
+
+	physicalPoint, err := serverStatusPoint(7, _type.ServerStatusType{CPU: 20}, occurredAt)
+	if err != nil {
+		t.Fatalf("build physical point: %v", err)
+	}
+	for _, field := range physicalPoint.FieldList() {
+		if field.Key == "cpu_steal" {
+			t.Fatalf("unexpected cpu_steal field on physical machine: %v", field.Value)
+		}
+	}
+
+	stealZero := 0.0
+	vmZeroPoint, err := serverStatusPoint(7, _type.ServerStatusType{CPU: 20, CPUSteal: &stealZero}, occurredAt)
+	if err != nil {
+		t.Fatalf("build VM zero steal point: %v", err)
+	}
+	found := false
+	for _, field := range vmZeroPoint.FieldList() {
+		if field.Key == "cpu_steal" {
+			found = true
+			if field.Value != float64(0) {
+				t.Fatalf("cpu_steal field = %#v, want 0.0", field.Value)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected cpu_steal field to be written for VM with 0 steal")
+	}
+
+	stealVal := 3.75
+	vmPoint, err := serverStatusPoint(7, _type.ServerStatusType{CPU: 20, CPUSteal: &stealVal}, occurredAt)
+	if err != nil {
+		t.Fatalf("build VM steal point: %v", err)
+	}
+	found = false
+	for _, field := range vmPoint.FieldList() {
+		if field.Key == "cpu_steal" {
+			found = true
+			if field.Value != float64(3.75) {
+				t.Fatalf("cpu_steal field = %#v, want 3.75", field.Value)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected cpu_steal field to be written for VM")
+	}
+}
+
+func TestMapStatusFieldAndQueriesIncludeCPUSteal(t *testing.T) {
+	status := &_type.ServerStatusType{}
+	mapStatusField(status, "cpu_steal", 2.5)
+	if status.CPUSteal == nil || *status.CPUSteal != 2.5 {
+		t.Fatalf("mapped CPUSteal = %v, want 2.5", status.CPUSteal)
+	}
+
+	start := time.Unix(1000, 0).UTC()
+	end := time.Unix(2000, 0).UTC()
+	raw15s := buildRaw15sAvgHistoryQuery(7, start, end)
+	if !containsString(raw15s, `r._field == "cpu_steal"`) {
+		t.Fatalf("raw_15s_avg query missing cpu_steal:\n%s", raw15s)
+	}
+	downsample := buildDownsampleQuery("server_status_raw", "server_status_minute", start, end, "1m")
+	if !containsString(downsample, `r._field == "cpu_steal"`) {
+		t.Fatalf("downsample query missing cpu_steal:\n%s", downsample)
+	}
+}
+
+func containsString(s, substr string) bool {
+	for i := 0; i+len(substr) <= len(s); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
+}

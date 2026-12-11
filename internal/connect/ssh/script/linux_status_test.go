@@ -251,6 +251,238 @@ func TestTCPTaskFallsBackToZeroWhenAwkFails(t *testing.T) {
 	assertTCPOutput(t, out, "tcp_total=0\nudp_total=0\n")
 }
 
+func TestCPUTaskReportsStealOnVMAndOmitsOnPhysicalMachine(t *testing.T) {
+	dir := t.TempDir()
+	statFile := filepath.Join(dir, "stat")
+	writeStat := func(line string) {
+		if err := os.WriteFile(statFile, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Override sleep so the second /proc/stat sample reflects a deterministic delta:
+	// user +30, nice +0, sys +10, idle +45, iowait +5, irq +0, softirq +0, steal +10 => total +100
+	// cpu = (1 - 50/100)*100 = 50.00, cpu_steal = (10/100)*100 = 10.00
+	binDir := t.TempDir()
+	writeTestCommand(t, binDir, "sleep", `
+printf '%s\n' 'cpu  130 0 60 845 25 0 0 40 0 0' > "$PROC_STAT_FILE"
+`)
+
+	t.Run("virtual machine includes cpu_steal", func(t *testing.T) {
+		writeStat("cpu  100 0 50 800 20 0 0 30 0 0")
+		out := filepath.Join(t.TempDir(), "cpu")
+		runCPUTask(t, binDir, out,
+			"PROC_STAT_FILE="+statFile,
+			"CPU_INTERVAL=0",
+			"REPORT_CPU_STEAL=1",
+		)
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "cpu=50.00\ncpu_steal=10.00\n"
+		if string(data) != want {
+			t.Fatalf("cpu_task output = %q, want %q", data, want)
+		}
+	})
+
+	t.Run("physical machine omits cpu_steal", func(t *testing.T) {
+		writeStat("cpu  100 0 50 800 20 0 0 30 0 0")
+		out := filepath.Join(t.TempDir(), "cpu")
+		runCPUTask(t, binDir, out,
+			"PROC_STAT_FILE="+statFile,
+			"CPU_INTERVAL=0",
+			"REPORT_CPU_STEAL=0",
+		)
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "cpu=50.00\n"
+		if string(data) != want {
+			t.Fatalf("cpu_task output = %q, want %q", data, want)
+		}
+	})
+
+	t.Run("virtual machine with zero steal delta still reports 0.00", func(t *testing.T) {
+		zeroSleepBin := t.TempDir()
+		writeTestCommand(t, zeroSleepBin, "sleep", `
+printf '%s\n' 'cpu  130 0 60 855 25 0 0 30 0 0' > "$PROC_STAT_FILE"
+`)
+		writeStat("cpu  100 0 50 800 20 0 0 30 0 0")
+		out := filepath.Join(t.TempDir(), "cpu")
+		runCPUTask(t, zeroSleepBin, out,
+			"PROC_STAT_FILE="+statFile,
+			"CPU_INTERVAL=0",
+			"REPORT_CPU_STEAL=1",
+		)
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "cpu=40.00\ncpu_steal=0.00\n"
+		if string(data) != want {
+			t.Fatalf("cpu_task output = %q, want %q", data, want)
+		}
+	})
+}
+
+func TestDetectVirtualMachine(t *testing.T) {
+	baseEnv := func(dir string) []string {
+		return []string{
+			"PROC_CPUINFO_FILE=" + filepath.Join(dir, "cpuinfo"),
+			"SYS_HYPERVISOR_TYPE_FILE=" + filepath.Join(dir, "sys_hypervisor_type"),
+			"PROC_XEN_DIR=" + filepath.Join(dir, "proc_xen"),
+			"PROC_XEN_CAPABILITIES_FILE=" + filepath.Join(dir, "proc_xen", "capabilities"),
+			"SYS_DMI_ID_DIR=" + filepath.Join(dir, "dmi"),
+			"DEVICE_TREE_DIRS=" + filepath.Join(dir, "dt"),
+		}
+	}
+
+	t.Run("systemd-detect-virt returns kvm", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := t.TempDir()
+		writeTestCommand(t, binDir, "systemd-detect-virt", "printf 'kvm\\n'")
+		if !runDetectVM(t, binDir, baseEnv(dir)...) {
+			t.Fatal("expected detect_virtual_machine to return true for kvm")
+		}
+	})
+
+	t.Run("systemd-detect-virt returns none on bare metal", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := t.TempDir()
+		writeTestCommand(t, binDir, "systemd-detect-virt", "printf 'none\\n'\nexit 1")
+		if err := os.WriteFile(filepath.Join(dir, "cpuinfo"), []byte("flags : fpu vmx avx2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if runDetectVM(t, binDir, baseEnv(dir)...) {
+			t.Fatal("expected detect_virtual_machine to return false on bare metal")
+		}
+	})
+
+	t.Run("systemd-detect-virt none overridden by cpuinfo hypervisor flag", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := t.TempDir()
+		writeTestCommand(t, binDir, "systemd-detect-virt", "printf 'none\\n'\nexit 1")
+		if err := os.WriteFile(filepath.Join(dir, "cpuinfo"), []byte("flags : fpu sse hypervisor avx2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !runDetectVM(t, binDir, baseEnv(dir)...) {
+			t.Fatal("expected hypervisor flag to override systemd-detect-virt none")
+		}
+	})
+
+	t.Run("device tree detects ARM VM and ignores Raspberry Pi", func(t *testing.T) {
+		vmDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(vmDir, "dt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(vmDir, "dt", "compatible"), []byte("linux,dummy-virt\x00"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !runDetectVM(t, t.TempDir(), baseEnv(vmDir)...) {
+			t.Fatal("expected linux,dummy-virt device tree to return true")
+		}
+
+		piDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(piDir, "dt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(piDir, "dt", "compatible"), []byte("raspberrypi,5-model-b\x00"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if runDetectVM(t, t.TempDir(), baseEnv(piDir)...) {
+			t.Fatal("expected Raspberry Pi device tree to return false")
+		}
+	})
+
+	t.Run("cpuinfo hypervisor flag identifies VM without systemd", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "cpuinfo"), []byte("flags : fpu sse hypervisor avx2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !runDetectVM(t, t.TempDir(), baseEnv(dir)...) {
+			t.Fatal("expected detect_virtual_machine to return true with hypervisor flag")
+		}
+	})
+
+	t.Run("DMI identifies QEMU VM and excludes AWS metal", func(t *testing.T) {
+		vmDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(vmDir, "dmi"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(vmDir, "dmi", "sys_vendor"), []byte("QEMU\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !runDetectVM(t, t.TempDir(), baseEnv(vmDir)...) {
+			t.Fatal("expected QEMU DMI to return true")
+		}
+
+		metalDir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(metalDir, "dmi"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(metalDir, "dmi", "sys_vendor"), []byte("Amazon EC2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(metalDir, "dmi", "product_name"), []byte("c5.metal\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if runDetectVM(t, t.TempDir(), baseEnv(metalDir)...) {
+			t.Fatal("expected AWS .metal DMI to return false")
+		}
+	})
+
+	t.Run("Xen Dom0 is treated as physical host", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "sys_hypervisor_type"), []byte("xen\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "proc_xen"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "proc_xen", "capabilities"), []byte("control_d\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if runDetectVM(t, t.TempDir(), baseEnv(dir)...) {
+			t.Fatal("expected Xen Dom0 to return false")
+		}
+	})
+}
+
+func runCPUTask(t *testing.T, binDir, out string, env ...string) {
+	t.Helper()
+	harness := statusScriptFunctions(t) + `
+cpu_task "$1"
+`
+	cmd := exec.Command("bash", "-c", harness, "linux-status-test", out)
+	cmd.Env = append(testCommandEnv(binDir), env...)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cpu_task failed: %v\n%s", err, output)
+	}
+}
+
+func runDetectVM(t *testing.T, binDir string, env ...string) bool {
+	t.Helper()
+	harness := statusScriptFunctions(t) + `
+if detect_virtual_machine; then
+  exit 0
+fi
+exit 1
+`
+	cmd := exec.Command("bash", "-c", harness, "linux-status-test")
+	cmd.Env = append(testCommandEnv(binDir), env...)
+	err := cmd.Run()
+	if err == nil {
+		return true
+	}
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		return false
+	}
+	t.Fatalf("detect_virtual_machine failed unexpectedly: %v", err)
+	return false
+}
+
 func printfProcNetFile(t *testing.T, path string, rows int) {
 	t.Helper()
 	contents := strings.Repeat("01: header-row\n", rows+1)

@@ -117,6 +117,7 @@ func passiveWS(c *echo.Context) error {
 		if !mainConn.WhileOpen(func(ctx context.Context) {
 			err = influx.AddServerStatusContext(ctx, serverId, _type.ServerStatusType{
 				CPU:           data.CPU,
+				CPUSteal:      data.CPUSteal,
 				MemTotalMB:    data.MemTotalMB,
 				MemUsedMB:     data.MemUsedMB,
 				SwapTotalMB:   data.SwapTotalMB,

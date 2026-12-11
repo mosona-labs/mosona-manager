@@ -8,6 +8,7 @@ type DiskInfo struct {
 
 type Status struct {
 	CPU           float64    `msgpack:"cpu"`
+	CPUSteal      *float64   `msgpack:"cpu_steal,omitempty"`
 	MemTotalMB    float64    `msgpack:"mem_total_mb"`
 	MemUsedMB     float64    `msgpack:"mem_used_mb"`
 	SwapTotalMB   float64    `msgpack:"swap_total_mb"`

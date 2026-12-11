@@ -45,6 +45,15 @@ func mapStatusField(status *_type.ServerStatusType, field string, value interfac
 	switch field {
 	case "cpu":
 		status.CPU = value.(float64)
+	case "cpu_steal":
+		switch v := value.(type) {
+		case float64:
+			steal := v
+			status.CPUSteal = &steal
+		case int64:
+			steal := float64(v)
+			status.CPUSteal = &steal
+		}
 	case "mem_total_mb":
 		status.MemTotalMB = value.(float64)
 	case "mem_used_mb":
@@ -89,6 +98,7 @@ func historyFieldFilter(fields []string) string {
 func buildRaw15sAvgHistoryQuery(serverID int64, start, end time.Time) string {
 	numericFields := historyFieldFilter([]string{
 		"cpu",
+		"cpu_steal",
 		"mem_total_mb",
 		"mem_used_mb",
 		"swap_total_mb",
@@ -255,6 +265,7 @@ func GetServerStatusHistory(serverID int64, start, end time.Time, timeFrame stri
 
 	fields := historyFieldFilter([]string{
 		"cpu",
+		"cpu_steal",
 		"mem_total_mb",
 		"mem_used_mb",
 		"swap_total_mb",
